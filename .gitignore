@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+
+# ENV
+.env
+
+# DB
+pg/
+pgdata/
+
+# Docker
+*.log
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store

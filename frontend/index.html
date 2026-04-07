@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Bonus CRM</title>
+
+<style>
+body { font-family: Arial; background:#f4f6f9; display:flex; justify-content:center; }
+.container { width:520px; margin-top:30px; }
+.card { background:white; padding:15px; margin-bottom:15px; border-radius:10px; box-shadow:0 2px 5px rgba(0,0,0,0.1); }
+button { padding:10px; margin-top:10px; border:none; border-radius:6px; background:#4CAF50; color:white; width:100%; cursor:pointer; }
+button:disabled { background:#999; }
+input, select { padding:8px; margin-top:8px; width:95%; }
+.logout { background:#f44336; }
+table { width:100%; border-collapse: collapse; margin-top:10px; }
+td, th { border-bottom:1px solid #ddd; padding:6px; font-size:14px; }
+.error { color:red; font-size:13px; }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<div id="loginBlock" class="card">
+<h2>Вход</h2>
+<input id="phoneInput" placeholder="Телефон">
+<input id="passwordInput" placeholder="Пароль">
+<button onclick="login(this)">Войти</button>
+<div id="loginError" class="error"></div>
+</div>
+
+<div id="userHeader" class="card" style="display:none;">
+<div id="userName"></div>
+<button class="logout" onclick="logout()">Выйти</button>
+</div>
+
+<!-- CLIENT -->
+<div id="clientUI" style="display:none;">
+<div class="card">
+<h3>Баланс</h3>
+<button onclick="loadMyBalance(this)">Обновить</button>
+<div id="balance"></div>
+</div>
+
+<div class="card">
+<h3>История</h3>
+<button onclick="toggleMyHistory(this)">Показать / Скрыть</button>
+<div id="myHistory"></div>
+</div>
+
+<div class="card">
+<h3>Сменить пароль</h3>
+<input id="old_pass" placeholder="Старый пароль">
+<input id="new_pass" placeholder="Новый пароль">
+<button onclick="changePassword(this)">Сменить</button>
+</div>
+</div>
+
+<!-- SELLER / ADMIN -->
+<div id="sellerUI" style="display:none;">
+
+<div class="card">
+<h3>Добавить клиента</h3>
+<input id="new_phone" placeholder="Телефон">
+<input id="new_name" placeholder="Имя">
+<button onclick="createClient(this)">Создать</button>
+</div>
+
+<!-- ADMIN ONLY -->
+<div id="adminBlock" style="display:none;">
+
+<div class="card">
+<h3>Добавить пользователя</h3>
+<input id="user_phone" placeholder="Телефон">
+<input id="user_name" placeholder="Имя">
+<select id="user_role">
+<option value="client">client</option>
+<option value="seller">seller</option>
+<option value="admin">admin</option>
+</select>
+<input id="user_password" placeholder="Пароль">
+<button onclick="createUser(this)">Создать</button>
+</div>
+
+<div class="card">
+<h3>Отчёт</h3>
+<button onclick="loadReport(this)">Загрузить</button>
+<div id="report"></div>
+</div>
+
+</div>
+
+<div class="card">
+<h3>Клиент</h3>
+<input id="target_phone">
+<button onclick="findClient(this)">Найти</button>
+<div id="clientInfo"></div>
+</div>
+
+<div id="actions" style="display:none;">
+
+<div class="card">
+<h3>История</h3>
+<button onclick="toggleClientHistory(this)">Показать / Скрыть</button>
+<div id="sellerHistory"></div>
+</div>
+
+<div class="card">
+<input id="bonus_amount" placeholder="Бонусы">
+<button onclick="accrual(this)">Начислить</button>
+</div>
+
+<div class="card">
+<input id="wr_amount" placeholder="Бонусы">
+<button onclick="writeoff(this)">Списать</button>
+</div>
+
+</div>
+
+</div>
+</div>
+
+<script>
+const API = "/api";
+
+let token = "";
+let role = "";
+let currentPhone = "";
+let myPhone = "";
+let myHistoryVisible = false;
+let clientHistoryVisible = false;
+
+// ===== SAFE FETCH =====
+async function apiFetch(url, options = {}) {
+    try {
+        const res = await fetch(API + url, options);
+        const data = await res.json();
+
+        if (!res.ok) {
+            throw new Error(data.detail || "Ошибка");
+        }
+
+        return data;
+
+    } catch (e) {
+        alert(e.message);
+        throw e;
+    }
+}
+
+// ===== UTILS =====
+function formatDate(d){
+    return new Date(d).toLocaleString();
+}
+
+function txType(t){
+    return t === "accrual" ? "Начислено" : "Списано";
+}
+
+function renderTable(data){
+    return `
+    <table>
+    <tr><th>Дата</th><th>Операция</th><th>Бонусы</th></tr>
+    ${data.map(t=>`
+        <tr>
+            <td>${formatDate(t.date)}</td>
+            <td>${txType(t.type)}</td>
+            <td>${t.bonus}</td>
+        </tr>
+    `).join("")}
+    </table>`;
+}
+
+// ===== LOGIN =====
+async function login(btn){
+    btn.disabled = true;
+
+    try {
+        const data = await apiFetch("/auth/login", {
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({
+                phone: phoneInput.value,
+                password: passwordInput.value
+            })
+        });
+
+        token = data.access_token;
+
+        const me = await apiFetch("/me", {
+            headers:{Authorization:"Bearer "+token}
+        });
+
+        role = me.role;
+        myPhone = me.phone;
+
+        loginBlock.style.display="none";
+        userHeader.style.display="block";
+        userName.innerText=me.name;
+
+        if (role==="client"){
+            clientUI.style.display="block";
+        } else {
+            sellerUI.style.display="block";
+            if (role==="admin"){
+                adminBlock.style.display="block";
+            }
+        }
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== LOGOUT =====
+function logout(){
+    location.reload(); // ✔ самый стабильный вариант
+}
+
+// ===== BALANCE =====
+async function loadMyBalance(btn){
+    btn.disabled = true;
+
+    try{
+        const data = await apiFetch("/bonus/"+myPhone,{
+            headers:{Authorization:"Bearer "+token}
+        });
+
+        balance.innerText = "Баланс: " + data.balance;
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== MY HISTORY =====
+async function toggleMyHistory(btn){
+
+    if (myHistoryVisible){
+        myHistory.innerHTML = "";
+        myHistoryVisible = false;
+        return;
+    }
+
+    btn.disabled = true;
+
+    try{
+        const data = await apiFetch("/me/history",{
+            headers:{Authorization:"Bearer "+token}
+        });
+
+        myHistory.innerHTML = renderTable(data);
+        myHistoryVisible = true;
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== FIND CLIENT =====
+async function findClient(btn){
+    btn.disabled = true;
+
+    try{
+        currentPhone = target_phone.value;
+
+        const data = await apiFetch("/bonus/"+currentPhone,{
+            headers:{Authorization:"Bearer "+token}
+        });
+
+        clientInfo.innerHTML = `
+            Имя: ${data.name}<br>
+            Баланс: ${data.balance}
+        `;
+
+        actions.style.display="block";
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== CLIENT HISTORY =====
+async function toggleClientHistory(btn){
+
+    if (clientHistoryVisible){
+        sellerHistory.innerHTML = "";
+        clientHistoryVisible = false;
+        return;
+    }
+
+    btn.disabled = true;
+
+    try{
+        const data = await apiFetch("/bonus/history/"+currentPhone,{
+            headers:{Authorization:"Bearer "+token}
+        });
+
+        sellerHistory.innerHTML = renderTable(data);
+        clientHistoryVisible = true;
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== ACTIONS =====
+async function accrual(btn){
+    btn.disabled = true;
+
+    try{
+        await apiFetch("/bonus/accrual",{
+            method:"POST",
+            headers:{
+                "Content-Type":"application/json",
+                "Authorization":"Bearer "+token
+            },
+            body:JSON.stringify({
+                phone: currentPhone,
+                amount: 0,
+                bonus_amount: +bonus_amount.value
+            })
+        });
+
+        findClient({disabled:false});
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function writeoff(btn){
+    btn.disabled = true;
+
+    try{
+        await apiFetch("/bonus/writeoff",{
+            method:"POST",
+            headers:{
+                "Content-Type":"application/json",
+                "Authorization":"Bearer "+token
+            },
+            body:JSON.stringify({
+                phone: currentPhone,
+                bonus_amount: +wr_amount.value
+            })
+        });
+
+        findClient({disabled:false});
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== CREATE =====
+async function createClient(btn){
+    btn.disabled = true;
+
+    try{
+        const data = await apiFetch("/client",{
+            method:"POST",
+            headers:{
+                "Content-Type":"application/json",
+                "Authorization":"Bearer "+token
+            },
+            body:JSON.stringify({
+                phone:new_phone.value,
+                name:new_name.value
+            })
+        });
+
+        alert("Пароль клиента: " + data.default_password);
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function createUser(btn){
+    btn.disabled = true;
+
+    try{
+        await apiFetch("/users",{
+            method:"POST",
+            headers:{
+                "Content-Type":"application/json",
+                "Authorization":"Bearer "+token
+            },
+            body:JSON.stringify({
+                phone:user_phone.value,
+                name:user_name.value,
+                role:user_role.value,
+                password:user_password.value
+            })
+        });
+
+        alert("Пользователь создан");
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== REPORT =====
+async function loadReport(btn){
+    btn.disabled = true;
+
+    try{
+        const data = await apiFetch("/report",{
+            headers:{Authorization:"Bearer "+token}
+        });
+
+        report.innerHTML = `
+        <table>
+        <tr><th>Имя</th><th>Телефон</th><th>Баланс</th><th>Операции</th></tr>
+        ${data.clients.map(c=>`
+            <tr>
+                <td>${c.name}</td>
+                <td>${c.phone}</td>
+                <td>${c.balance}</td>
+                <td>${c.operations}</td>
+            </tr>
+        `).join("")}
+        </table>
+
+        <br>
+        Итого бонусов: ${data.total_bonus}<br>
+        Всего операций: ${data.total_operations}
+        `;
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ===== PASSWORD =====
+async function changePassword(btn){
+    btn.disabled = true;
+
+    try{
+        await apiFetch("/change-password",{
+            method:"POST",
+            headers:{
+                "Content-Type":"application/json",
+                "Authorization":"Bearer "+token
+            },
+            body:JSON.stringify({
+                old_password: old_pass.value,
+                new_password: new_pass.value
+            })
+        });
+
+        alert("Пароль изменён");
+
+    } finally {
+        btn.disabled = false;
+    }
+}
+</script>
+
+</body>
+</html>
